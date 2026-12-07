@@ -284,7 +284,7 @@ function parseLinkish(value: string, open: number, options: ParseOptions, budget
   return undefined
 }
 
-function isInlineHtml(value: string): boolean {
+export function isInlineHtml(value: string): boolean {
   return /^<(?:!--(?:[\s\S]*--|-?)|\?[\s\S]*\?|![A-Z][\s\S]*|!\[CDATA\[[\s\S]*\]\]|\/[A-Za-z][\w:-]*\s*|[A-Za-z][\w:-]*(?:\s+[A-Za-z_:][\w:.-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*\/?)>$/.test(value)
 }
 

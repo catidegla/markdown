@@ -159,4 +159,42 @@ describe('GitHub issue triage', () => {
     expect(normalizeStaticMarkup(react)).toBe(normalizeStaticMarkup(renderHtml(document, htmlOptions)))
     expect(normalizeStaticMarkup(octane)).toBe(normalizeStaticMarkup(react))
   })
+
+  it.each([
+    [
+      '<b>Note</b> see [the docs](https://example.com) and **this**',
+      '<p><b>Note</b> see <a href="https://example.com">the docs</a> and <strong>this</strong></p>',
+    ],
+    [
+      '- <code>id</code> renamed ([PR](https://example.com))',
+      '<ul>\n<li><code>id</code> renamed (<a href="https://example.com">PR</a>)</li>\n</ul>',
+    ],
+    [
+      '> <b>q</b> see [link](https://example.com)',
+      '<blockquote>\n<p><b>q</b> see <a href="https://example.com">link</a></p>\n</blockquote>',
+    ],
+    ['</b> closes *late*', '<p></b> closes <em>late</em></p>'],
+    ['<img src="a.png" alt="A"> caption *x*', '<p><img src="a.png" alt="A"> caption <em>x</em></p>'],
+    ['text\n<b>Note</b> [link](/docs)', '<p>text\n<b>Note</b> <a href="/docs">link</a></p>'],
+  ])('parses Markdown after a leading inline tag: %j (#46)', (source, expected) => {
+    expect(renderHtml(source, { allowHtml: true })).toBe(expected)
+  })
+
+  it.each([
+    '<div data-x="1">\n*raw*\n</div>',
+    '<details open><summary>More</summary> *raw*',
+    '</div> *raw*',
+    '<DIV>*raw*</DIV>',
+    '<pre>*raw*',
+    '<!-- note --> *raw*',
+    '<img src="a.png" alt=\'A\'>\n*raw*',
+    '<my-element data-a="1" />',
+    '</span>',
+  ])('keeps raw HTML blocks for block-level tags and tags alone on a line: %j (#46)', source => {
+    expect(parseMarkdown(source, { allowHtml: true }).children).toEqual([{ type: 'html', value: source }])
+  })
+
+  it('still escapes a leading inline tag when raw HTML is disabled (#46)', () => {
+    expect(renderAll('<b>Note</b> see [the docs](/docs)')).toBe('<p>&lt;b&gt;Note&lt;/b&gt; see <a href="/docs">the docs</a></p>')
+  })
 })
