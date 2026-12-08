@@ -1,7 +1,7 @@
 import { Fragment, createElement } from 'octane'
 import type { ComponentBody, ElementDescriptor, OctaneNode } from 'octane'
 import { parseMarkdown } from './parser.js'
-import { footnoteReferenceId } from './utils.js'
+import { footnoteReferenceId, pairInlineHtml } from './utils.js'
 import type { BlockNode, ComponentNode, FootnoteItemNode, InlineComponentNode, InlineNode, MarkdownInput, RenderOptions, TableCellNode } from './types.js'
 
 type ComponentMap = Partial<Record<string, string | ComponentBody<any>>>
@@ -140,7 +140,24 @@ function renderBlocks(nodes: BlockNode[], options: MarkdownOctaneOptions, key?: 
 }
 
 function renderInlines(nodes: InlineNode[], options: MarkdownOctaneOptions): OctaneNode[] {
-  return nodes.map((node, index) => renderInlineOctane(node, options, `i:${index}`))
+  const pairs = options.allowHtml ? pairInlineHtml(nodes) : undefined
+  const render = (start: number, end: number): OctaneNode[] => {
+    const children: OctaneNode[] = []
+    for (let index = start; index < end; index++) {
+      const element = pairs?.get(index)
+      if (!element) {
+        children.push(renderInlineOctane(nodes[index]!, options, `i:${index}`))
+        continue
+      }
+      // Octane sets class, style and other attributes as written.
+      const props: Record<string, string> = { key: `i:${index}` }
+      for (const [name, value] of element.attributes) props[name] = value ?? ''
+      children.push(h(options, element.tag, props, render(index + 1, element.end)))
+      index = element.end
+    }
+    return children
+  }
+  return render(0, nodes.length)
 }
 
 function renderCodeBlockOctane(node: Extract<BlockNode, { type: 'code' }>, options: MarkdownOctaneOptions, key?: string): ElementDescriptor {

@@ -99,3 +99,54 @@ export function splitLines(value: string): string[] {
   if (lines.at(-1) === '') lines.pop()
   return lines
 }
+
+export interface InlineHtmlElement {
+  tag: string
+  attributes: [name: string, value: string | undefined][]
+  start: number
+  end: number
+}
+
+const htmlTag = /^<(\/?)([A-Za-z][\w:-]*)([\s\S]*?)(\/?)>$/
+// Values here already passed isInlineHtml, so the attribute pattern can be loose.
+const htmlAttribute = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+)))?/g
+const htmlEntities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+// Void tags never close, and raw text elements can't hold rendered Markdown.
+const unpairedHtmlTag = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr|script|style|textarea|title)$/
+
+// Pairs each opening inline HTML tag with the closing tag that balances it, so
+// adapters can render one element with real children instead of a fragment per
+// tag. Like HTML, a closing tag also ends tags left open inside it, so
+// unmatched and crossed tags stay on the per-node fallback.
+export function pairInlineHtml(nodes: InlineNode[]): Map<number, InlineHtmlElement> {
+  const pairs = new Map<number, InlineHtmlElement>()
+  const open: InlineHtmlElement[] = []
+  nodes.forEach((node, index) => {
+    const match = node.type === 'inlineHtml' ? htmlTag.exec(node.value) : null
+    if (!match || match[4]) return
+    const tag = match[2]!.toLowerCase()
+    if (!match[1]) {
+      if (!unpairedHtmlTag.test(tag) && open.length < 32) {
+        open.push({ tag, start: index, end: index, attributes: Array.from(match[3]!.matchAll(htmlAttribute), attribute => [
+          attribute[1]!.toLowerCase(),
+          decodeHtmlAttribute(attribute[2] ?? attribute[3] ?? attribute[4]),
+        ]) })
+      }
+      return
+    }
+    let depth = open.length
+    while (depth-- && open[depth]!.tag !== tag);
+    if (depth < 0) return
+    const element = open[depth]!
+    open.length = depth
+    element.end = index
+    pairs.set(element.start, element)
+  })
+  return pairs
+}
+
+function decodeHtmlAttribute(value: string | undefined): string | undefined {
+  return value?.replace(/&(#x?)?(\w+);/gi, (entity, number: string | undefined, code: string) =>
+    number ? String.fromCodePoint(Math.min(parseInt(code, number[1] ? 16 : 10) || 0xfffd, 0x10ffff)) : htmlEntities[code] ?? entity,
+  )
+}

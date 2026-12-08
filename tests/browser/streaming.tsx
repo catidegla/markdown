@@ -95,6 +95,30 @@ async function verifyStreamingReact() {
   assert(container.querySelector('code')?.textContent === 'hello', 'Inline parser did not process the completed update')
   flushSync(() => inlineRoot.unmount())
   checks += 6
+  // Paired inline tags must keep their content inside the element on the
+  // client, after both hydration and a fresh client render (#46).
+  for (const [htmlSource, tag, text, markdown] of [
+    ['<b>Note</b> keep **bold**', 'p > b', 'Note', 'p > strong'],
+    ['- <code>id</code> is *required*', 'li > code', 'id', 'li > em'],
+    ['> <em>Quoted</em> with `code`', 'blockquote p > em', 'Quoted', 'blockquote p > code'],
+  ] as const) {
+    container.innerHTML = renderToString(<Markdown allowHtml>{htmlSource}</Markdown>)
+    let htmlReady!: () => void
+    const htmlCommitted = new Promise<void>(resolve => { htmlReady = resolve })
+    const htmlRoot = hydrateRoot(container, <HydrationReady onReady={htmlReady}><Markdown allowHtml>{htmlSource}</Markdown></HydrationReady>, {
+      onRecoverableError: error => errors.push(error),
+    })
+    await htmlCommitted
+    assert(errors.length === 0, 'Inline HTML hydration errors: ' + errors.map(String).join('; '))
+    assert(container.querySelector(tag)?.textContent === text, 'Hydrated inline tag lost its content: ' + htmlSource)
+    flushSync(() => htmlRoot.unmount())
+    const clientRoot = createRoot(container)
+    flushSync(() => clientRoot.render(<Markdown allowHtml>{htmlSource}</Markdown>))
+    assert(container.querySelector(tag)?.textContent === text, 'Client inline tag lost its content: ' + htmlSource)
+    assert(container.querySelector(markdown), 'Markdown after an inline tag was not rendered: ' + htmlSource)
+    flushSync(() => clientRoot.unmount())
+    checks += 2
+  }
   container.remove()
   return { checks: checks + 4 }
 }

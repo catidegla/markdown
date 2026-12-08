@@ -197,4 +197,53 @@ describe('GitHub issue triage', () => {
   it('still escapes a leading inline tag when raw HTML is disabled (#46)', () => {
     expect(renderAll('<b>Note</b> see [the docs](/docs)')).toBe('<p>&lt;b&gt;Note&lt;/b&gt; see <a href="/docs">the docs</a></p>')
   })
+
+  it.each([
+    ['<b>Note</b> keep **bold**', '<p><b>Note</b> keep <strong>bold</strong></p>'],
+    ['- <code>id</code> is *required*', '<ul>\n<li><code>id</code> is <em>required</em></li>\n</ul>'],
+    ['> <em>Quoted</em> with `code`', '<blockquote>\n<p><em>Quoted</em> with <code>code</code></p>\n</blockquote>'],
+    ['see <a href="/x?a=1&amp;b=2" class="ext">the *docs*</a>', '<p>see <a href="/x?a=1&amp;b=2" class="ext">the <em>docs</em></a></p>'],
+    ['<b>a <b>nested</b> b</b> after', '<p><b>a <b>nested</b> b</b> after</p>'],
+  ])('renders an inline tag and its closing tag as one element in React and Octane: %j (#46)', (source, expected) => {
+    expect(renderAll(source, { allowHtml: true })).toBe(expected)
+  })
+
+  it('maps inline tag attributes to React props (#46)', () => {
+    const source = `<span class="x" style="color: red; --gap: 2px; -webkit-line-clamp: 2" data-flag title='a &amp; b'>*in*</span>`
+    expect(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true }))).toBe(
+      '<p><span class="x" style="color:red;--gap:2px;-webkit-line-clamp:2" data-flag="" title="a &amp; b"><em>in</em></span></p>',
+    )
+    expect(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html).toBe(
+      '<p><span class="x" style="color: red; --gap: 2px; -webkit-line-clamp: 2" data-flag="" title="a &amp; b"><em>in</em></span></p>',
+    )
+  })
+
+  it('matches inline tag names without regard to case (#46)', () => {
+    const expected = '<p><b>Mixed</b> case</p>'
+    expect(renderReact(createReactElement(ReactMarkdown, { children: '<B>Mixed</b> case', allowHtml: true }))).toBe(expected)
+    expect(renderOctane(OctaneMarkdown, { children: '<B>Mixed</b> case', allowHtml: true }).html).toBe(expected)
+  })
+
+  it('passes paired inline tags through component replacements (#46)', () => {
+    const source = '<kbd class="key">Ctrl</kbd> + **C**'
+    const react = renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true, components: {
+      kbd: ({ children, className }: { children: ReactNode; className: string }) => createReactElement('mark', { 'data-key': className }, children),
+    } }))
+    const octane = renderOctane(OctaneMarkdown, { children: source, allowHtml: true, components: {
+      kbd: (props: { children: OctaneNode; class: string }) => createOctaneElement('mark', { 'data-key': props.class }, props.children),
+    } }).html
+    expect(react).toBe('<p><mark data-key="key">Ctrl</mark> + <strong>C</strong></p>')
+    expect(octane).toBe(react)
+  })
+
+  it.each([
+    ['<b>open only *x*', '<p><span><b></span>open only <em>x</em></p>'],
+    ['<b><i>crossed</b></i>', '<p><b><span><i></span>crossed</b><span></i></span></p>'],
+    ['<b>a <br> b</b>', '<p><b>a <span><br></span> b</b></p>'],
+    ['x <textarea>*a*</textarea>', '<p>x <span><textarea></span><em>a</em><span></textarea></span></p>'],
+    [`${'a<br>'.repeat(40)}<b>x</b>`, `<p>${'a<span><br></span>'.repeat(40)}<b>x</b></p>`],
+  ])('keeps unmatched, crossed, void and raw text inline tags on the per-tag path: %j (#46)', (source, expected) => {
+    expect(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true }))).toBe(expected)
+    expect(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html).toBe(expected)
+  })
 })
