@@ -199,51 +199,48 @@ describe('GitHub issue triage', () => {
   })
 
   it.each([
-    ['<b>Note</b> keep **bold**', '<p><b>Note</b> keep <strong>bold</strong></p>'],
-    ['- <code>id</code> is *required*', '<ul>\n<li><code>id</code> is <em>required</em></li>\n</ul>'],
-    ['> <em>Quoted</em> with `code`', '<blockquote>\n<p><em>Quoted</em> with <code>code</code></p>\n</blockquote>'],
-    ['see <a href="/x?a=1&amp;b=2" class="ext">the *docs*</a>', '<p>see <a href="/x?a=1&amp;b=2" class="ext">the <em>docs</em></a></p>'],
-    ['<b>a <b>nested</b> b</b> after', '<p><b>a <b>nested</b> b</b> after</p>'],
-  ])('renders an inline tag and its closing tag as one element in React and Octane: %j (#46)', (source, expected) => {
-    expect(renderAll(source, { allowHtml: true })).toBe(expected)
-  })
-
-  it('maps inline tag attributes to React props (#46)', () => {
-    const source = `<span class="x" style="color: red; --gap: 2px; -webkit-line-clamp: 2" data-flag title='a &amp; b'>*in*</span>`
-    expect(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true }))).toBe(
-      '<p><span class="x" style="color:red;--gap:2px;-webkit-line-clamp:2" data-flag="" title="a &amp; b"><em>in</em></span></p>',
-    )
-    expect(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html).toBe(
-      '<p><span class="x" style="color: red; --gap: 2px; -webkit-line-clamp: 2" data-flag="" title="a &amp; b"><em>in</em></span></p>',
-    )
-  })
-
-  it('matches inline tag names without regard to case (#46)', () => {
-    const expected = '<p><b>Mixed</b> case</p>'
-    expect(renderReact(createReactElement(ReactMarkdown, { children: '<B>Mixed</b> case', allowHtml: true }))).toBe(expected)
-    expect(renderOctane(OctaneMarkdown, { children: '<B>Mixed</b> case', allowHtml: true }).html).toBe(expected)
-  })
-
-  it('passes paired inline tags through component replacements (#46)', () => {
-    const source = '<kbd class="key">Ctrl</kbd> + **C**'
-    const react = renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true, components: {
-      kbd: ({ children, className }: { children: ReactNode; className: string }) => createReactElement('mark', { 'data-key': className }, children),
-    } }))
-    const octane = renderOctane(OctaneMarkdown, { children: source, allowHtml: true, components: {
-      kbd: (props: { children: OctaneNode; class: string }) => createOctaneElement('mark', { 'data-key': props.class }, props.children),
-    } }).html
-    expect(react).toBe('<p><mark data-key="key">Ctrl</mark> + <strong>C</strong></p>')
-    expect(octane).toBe(react)
+    ['<b>Note</b> keep **bold**', '<b>Note</b>'],
+    ['- <code>id</code> is *required*', '<code>id</code>'],
+    ['> <em>Quoted</em> with `code`', '<em>Quoted</em>'],
+    ['see <a href="/x?a=1&amp;b=2" class="ext">the *docs*</a>', '<a href="/x?a=1&amp;b=2" class="ext">the <em>docs</em></a>'],
+    ['<b>a <b>nested</b> b</b> after', '<b>a <b>nested</b> b</b>'],
+    ['<b title="&copy;">Note</b> keep **bold**', '<b title="&copy;">Note</b>'],
+    ['<b title="&#x110000; &#0; &#xD800; &#x80; &#xZZ; &copy &notin;">Note</b> x', '<b title="&#x110000; &#0; &#xD800; &#x80; &#xZZ; &copy &notin;">Note</b>'],
+    [
+      '<span style="font-family: &quot;A;B&quot;; color:red /* ; */; background: url(data:image/png;base64,AAAA)">*Note*</span> x',
+      '<span style="font-family: &quot;A;B&quot;; color:red /* ; */; background: url(data:image/png;base64,AAAA)"><em>Note</em></span>',
+    ],
+    ['<B data-flag hidden="hidden" class=x onclick="go()">Mixed</b> *case*', '<B data-flag hidden="hidden" class=x onclick="go()">Mixed</b>'],
+    ['<kbd>[docs](/x "T") ![i](/i.png "I") `c` ~~s~~ a<br>b</kbd> x', '<kbd><a href="/x" title="T">docs</a> <img src="/i.png" alt="i" title="I"> <code>c</code> <del>s</del> a<br>b</kbd>'],
+    ['<b>x[^1]</b> y\n\n[^1]: note', '<b>x<sup><a id="user-content-fnref-1" data-footnote-ref="" aria-describedby="footnote-label" href="#user-content-fn-1">1</a></sup></b>'],
+    ['x <textarea>*a*</textarea>', '<textarea><em>a</em></textarea>'],
+    [`${'a<br>'.repeat(40)}<b>x</b>`, '<b>x</b>'],
+  ])('renders a matched inline tag with its content as one raw chunk, as renderHtml writes it: %j (#46)', (source, chunk) => {
+    expect(renderHtml(source, { allowHtml: true })).toContain(chunk)
+    expect(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true }))).toContain(`<span>${chunk}</span>`)
+    expect(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html).toContain(`<span>${chunk}</span>`)
   })
 
   it.each([
+    ['<b>Note</b> keep **bold**', '<p><span><b>Note</b></span> keep <strong>bold</strong></p>'],
     ['<b>open only *x*', '<p><span><b></span>open only <em>x</em></p>'],
-    ['<b><i>crossed</b></i>', '<p><b><span><i></span>crossed</b><span></i></span></p>'],
-    ['<b>a <br> b</b>', '<p><b>a <span><br></span> b</b></p>'],
-    ['x <textarea>*a*</textarea>', '<p>x <span><textarea></span><em>a</em><span></textarea></span></p>'],
-    [`${'a<br>'.repeat(40)}<b>x</b>`, `<p>${'a<span><br></span>'.repeat(40)}<b>x</b></p>`],
-  ])('keeps unmatched, crossed, void and raw text inline tags on the per-tag path: %j (#46)', (source, expected) => {
+    ['<b><i>crossed</b></i>', '<p><span><b><i>crossed</b></span><span></i></span></p>'],
+    ['<i><b>crossed</i></b>', '<p><span><i><b>crossed</i></span><span></b></span></p>'],
+  ])('leaves tags outside a matched pair on the per-tag span: %j (#46)', (source, expected) => {
     expect(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true }))).toBe(expected)
     expect(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html).toBe(expected)
+  })
+
+  it('keeps a pair holding an inline component on the per-tag path (#46)', () => {
+    const badge: InlineComponentNode = { type: 'inlineComponent', name: 'badge', tagName: 'md-badge', attributes: {}, children: [{ type: 'text', value: 'Ready' }] }
+    const document: MarkdownDocument = { type: 'root', children: [{ type: 'paragraph', children: [
+      { type: 'inlineHtml', value: '<b>' }, badge, { type: 'inlineHtml', value: '</b>' },
+    ] }] }
+    const expected = '<p><span><b></span><mark>Ready</mark><span></b></span></p>'
+    const mark = ({ children }: { children: ReactNode }) => createReactElement('mark', null, children)
+    expect(renderReact(createReactElement(ReactMarkdown, { children: document, allowHtml: true, components: { 'md-badge': mark } }))).toBe(expected)
+    expect(renderOctane(OctaneMarkdown, { children: document, allowHtml: true, components: {
+      'md-badge': (props: { children: OctaneNode }) => createOctaneElement('mark', null, props.children),
+    } }).html).toBe(expected)
   })
 })

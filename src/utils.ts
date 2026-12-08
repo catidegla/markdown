@@ -100,53 +100,56 @@ export function splitLines(value: string): string[] {
   return lines
 }
 
-export interface InlineHtmlElement {
-  tag: string
-  attributes: [name: string, value: string | undefined][]
-  start: number
-  end: number
-}
+const htmlTag = /^<(\/?)([A-Za-z][\w:-]*)[\s\S]*?(\/?)>$/
+// Void tags never close, so they can't start a pair.
+const voidHtmlTag = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/
 
-const htmlTag = /^<(\/?)([A-Za-z][\w:-]*)([\s\S]*?)(\/?)>$/
-// Values here already passed isInlineHtml, so the attribute pattern can be loose.
-const htmlAttribute = /([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|(\S+)))?/g
-const htmlEntities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-// Void tags never close, and raw text elements can't hold rendered Markdown.
-const unpairedHtmlTag = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr|script|style|textarea|title)$/
-
-// Pairs each opening inline HTML tag with the closing tag that balances it, so
-// adapters can render one element with real children instead of a fragment per
-// tag. Like HTML, a closing tag also ends tags left open inside it, so
-// unmatched and crossed tags stay on the per-node fallback.
-export function pairInlineHtml(nodes: InlineNode[]): Map<number, InlineHtmlElement> {
-  const pairs = new Map<number, InlineHtmlElement>()
-  const open: InlineHtmlElement[] = []
+// Pairs each opening inline HTML tag with the closing tag that balances it and
+// returns the closing index for each paired opening index. Like HTML, a closing
+// tag also ends tags left open inside it, so unmatched and crossed tags stay
+// on the per-node fallback.
+export function pairInlineHtml(nodes: InlineNode[]): Map<number, number> {
+  const pairs = new Map<number, number>()
+  const open: [tag: string, start: number][] = []
   nodes.forEach((node, index) => {
     const match = node.type === 'inlineHtml' ? htmlTag.exec(node.value) : null
-    if (!match || match[4]) return
+    if (!match || match[3]) return
     const tag = match[2]!.toLowerCase()
     if (!match[1]) {
-      if (!unpairedHtmlTag.test(tag) && open.length < 32) {
-        open.push({ tag, start: index, end: index, attributes: Array.from(match[3]!.matchAll(htmlAttribute), attribute => [
-          attribute[1]!.toLowerCase(),
-          decodeHtmlAttribute(attribute[2] ?? attribute[3] ?? attribute[4]),
-        ]) })
-      }
+      if (!voidHtmlTag.test(tag) && open.length < 32) open.push([tag, index])
       return
     }
     let depth = open.length
-    while (depth-- && open[depth]!.tag !== tag);
+    while (depth-- && open[depth]![0] !== tag);
     if (depth < 0) return
-    const element = open[depth]!
+    pairs.set(open[depth]![1], index)
     open.length = depth
-    element.end = index
-    pairs.set(element.start, element)
   })
   return pairs
 }
 
-function decodeHtmlAttribute(value: string | undefined): string | undefined {
-  return value?.replace(/&(#x?)?(\w+);/gi, (entity, number: string | undefined, code: string) =>
-    number ? String.fromCodePoint(Math.min(parseInt(code, number[1] ? 16 : 10) || 0xfffd, 0x10ffff)) : htmlEntities[code] ?? entity,
-  )
+// Renders a paired tag and the nodes up to its closing tag the way renderInline
+// in html.ts does, so adapters can hand the whole element to the browser as
+// one HTML chunk. Inline components have no HTML form here, so a run holding
+// one returns undefined.
+export function renderInlineHtml(nodes: InlineNode[]): string | undefined {
+  let html = ''
+  for (const node of nodes) {
+    if (node.type === 'inlineComponent') return
+    const children = 'children' in node ? renderInlineHtml(node.children) : ''
+    if (children === undefined) return
+    html +=
+      node.type === 'text' ? escapeHtml(node.value)
+      : node.type === 'inlineCode' ? `<code>${escapeHtml(node.value)}</code>`
+      : node.type === 'strong' ? `<strong>${children}</strong>`
+      : node.type === 'emphasis' ? `<em>${children}</em>`
+      : node.type === 'strike' ? `<del>${children}</del>`
+      : node.type === 'footnoteReference'
+        ? `<sup><a id="user-content-fnref-${escapeAttr(footnoteReferenceId(node.id, node.referenceIndex))}" data-footnote-ref="" aria-describedby="footnote-label" href="#user-content-fn-${escapeAttr(node.id)}">${node.number}</a></sup>`
+      : node.type === 'link' ? `<a href="${escapeAttr(node.href)}"${node.title ? ` title="${escapeAttr(node.title)}"` : ''}>${children}</a>`
+      : node.type === 'image' ? `<img src="${escapeAttr(node.src)}" alt="${escapeAttr(node.alt)}"${node.title ? ` title="${escapeAttr(node.title)}"` : ''}>`
+      : node.type === 'break' ? '<br>'
+      : node.value
+  }
+  return html
 }

@@ -96,12 +96,24 @@ async function verifyStreamingReact() {
   flushSync(() => inlineRoot.unmount())
   checks += 6
   // Paired inline tags must keep their content inside the element on the
-  // client, after both hydration and a fresh client render (#46).
-  for (const [htmlSource, tag, text, markdown] of [
-    ['<b>Note</b> keep **bold**', 'p > b', 'Note', 'p > strong'],
-    ['- <code>id</code> is *required*', 'li > code', 'id', 'li > em'],
-    ['> <em>Quoted</em> with `code`', 'blockquote p > em', 'Quoted', 'blockquote p > code'],
+  // client, after both hydration and a fresh client render, with the same
+  // tag, attributes and text the browser gets from renderHtml (#46).
+  const describeElement = (element: Element | null) =>
+    element && [element.localName, ...Array.from(element.attributes, attribute => `${attribute.name}=${attribute.value}`), element.textContent].join('\n')
+  for (const [htmlSource, parent, markdown] of [
+    ['<b>Note</b> keep **bold**', 'p', 'p > strong'],
+    ['- <code>id</code> is *required*', 'li', 'li > em'],
+    ['> <em>Quoted</em> with `code`', 'blockquote p', 'blockquote p > code'],
+    ['<b title="&copy;">Note</b> keep **bold**', 'p', 'p > strong'],
+    ['<b title="&#x110000; &#0; &#xD800; &#x80; &#xZZ; &copy &notin;">Note</b> keep **bold**', 'p', 'p > strong'],
+    ['<span style="font-family: &quot;A;B&quot;; color:red /* ; */; background: url(data:image/png;base64,AAAA)">Note</span> keep **bold**', 'p', 'p > strong'],
+    ['<B data-flag hidden="hidden" class=x>Mixed</b> keep **bold**', 'p', 'p > strong'],
   ] as const) {
+    const reference = document.createElement('div')
+    reference.innerHTML = renderHtml(htmlSource, { allowHtml: true })
+    // The adapters wrap the raw chunk in a span where renderHtml writes it inline.
+    const expected = describeElement(reference.querySelector(`${parent} > *`))
+    const tag = `${parent} > span > *`
     container.innerHTML = renderToString(<Markdown allowHtml>{htmlSource}</Markdown>)
     let htmlReady!: () => void
     const htmlCommitted = new Promise<void>(resolve => { htmlReady = resolve })
@@ -110,11 +122,11 @@ async function verifyStreamingReact() {
     })
     await htmlCommitted
     assert(errors.length === 0, 'Inline HTML hydration errors: ' + errors.map(String).join('; '))
-    assert(container.querySelector(tag)?.textContent === text, 'Hydrated inline tag lost its content: ' + htmlSource)
+    assert(describeElement(container.querySelector(tag)) === expected, 'Hydrated inline tag differs from renderHtml: ' + htmlSource)
     flushSync(() => htmlRoot.unmount())
     const clientRoot = createRoot(container)
     flushSync(() => clientRoot.render(<Markdown allowHtml>{htmlSource}</Markdown>))
-    assert(container.querySelector(tag)?.textContent === text, 'Client inline tag lost its content: ' + htmlSource)
+    assert(describeElement(container.querySelector(tag)) === expected, 'Client inline tag differs from renderHtml: ' + htmlSource)
     assert(container.querySelector(markdown), 'Markdown after an inline tag was not rendered: ' + htmlSource)
     flushSync(() => clientRoot.unmount())
     checks += 2

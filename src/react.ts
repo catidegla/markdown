@@ -1,7 +1,7 @@
 import { Fragment, createElement } from 'react'
 import type { ComponentPropsWithoutRef, ComponentType, JSX, ReactElement, ReactNode } from 'react'
 import { parseMarkdown } from './parser.js'
-import { footnoteReferenceId, pairInlineHtml } from './utils.js'
+import { footnoteReferenceId, pairInlineHtml, renderInlineHtml } from './utils.js'
 import type { BlockNode, ComponentNode, FootnoteItemNode, InlineComponentNode, InlineNode, MarkdownInput, RenderOptions, TableCellNode } from './types.js'
 
 type IntrinsicElementName = keyof JSX.IntrinsicElements
@@ -149,40 +149,20 @@ function renderBlocks(nodes: BlockNode[], options: MarkdownReactOptions, key?: s
 
 function renderInlines(nodes: InlineNode[], options: MarkdownReactOptions): ReactNode[] {
   const pairs = options.allowHtml ? pairInlineHtml(nodes) : undefined
-  const render = (start: number, end: number): ReactNode[] => {
-    const children: ReactNode[] = []
-    for (let index = start; index < end; index++) {
-      const element = pairs?.get(index)
-      if (!element) {
-        children.push(renderInlineReact(nodes[index]!, options, `i:${index}`))
-        continue
-      }
-      const props: Record<string, unknown> = { key: `i:${index}` }
-      for (const [name, value] of element.attributes) {
-        props[name === 'class' ? 'className' : name === 'for' ? 'htmlFor' : name] =
-          name === 'style' ? styleObject(value ?? '') : value ?? (/^(?:data|aria)-/.test(name) ? '' : true)
-      }
-      children.push(h(options, element.tag, props, render(index + 1, element.end)))
-      index = element.end
-    }
-    return children
-  }
-  return render(0, nodes.length)
-}
-
-// React only accepts style objects, so inline HTML style attributes are split
-// into camelCased declarations; custom properties keep their names.
-function styleObject(value: string): Record<string, string> {
-  const style: Record<string, string> = {}
-  for (const declaration of value.split(';')) {
-    const colon = declaration.indexOf(':')
-    const property = declaration.slice(0, colon).trim()
-    if (colon > 0 && property) {
-      style[property.startsWith('--') ? property : property.toLowerCase().replace(/-([a-z])/g, (_, char: string) => char.toUpperCase())] =
-        declaration.slice(colon + 1).trim()
+  const children: ReactNode[] = []
+  for (let index = 0; index < nodes.length; index++) {
+    const end = pairs?.get(index)
+    // A matched tag goes out as one raw chunk with its content, as renderHtml
+    // writes it, so the browser parses its attributes and keeps the text inside.
+    const html = end === undefined ? undefined : renderInlineHtml(nodes.slice(index, end + 1))
+    if (html === undefined) {
+      children.push(renderInlineReact(nodes[index]!, options, `i:${index}`))
+    } else {
+      children.push(h(options, 'span', { key: `i:${index}`, dangerouslySetInnerHTML: { __html: html } }))
+      index = end!
     }
   }
-  return style
+  return children
 }
 
 function renderCodeBlockReact(node: Extract<BlockNode, { type: 'code' }>, options: MarkdownReactOptions, key?: string): ReactElement {
