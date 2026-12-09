@@ -234,14 +234,42 @@ describe('GitHub issue triage', () => {
     expect(normalizeStaticMarkup(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html)).toBe(normalizeStaticMarkup(expected))
   })
 
+  it('sets a style attribute when its declarations split the way the CSS parser splits them (#46)', () => {
+    const source = `<span style="color:red; font-family: 'A;B'; --Accent: blue; background: url(data:image/png;base64,AAAA); -webkit-text-stroke: 1px blue; FONT-WEIGHT: bold">*t*</span> z`
+    const expected = `<p><span style="color:red;font-family:'A;B';--Accent:blue;background:url(data:image/png;base64,AAAA);-webkit-text-stroke:1px blue;font-weight:bold"><em>t</em></span> z</p>`
+    expect(normalizeStaticMarkup(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true })))).toBe(normalizeStaticMarkup(expected))
+    expect(normalizeStaticMarkup(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html)).toBe(normalizeStaticMarkup(expected))
+  })
+
+  it.each([
+    'color:red !important',
+    'color:red; COLOR:blue',
+    'content:"a\\"b"',
+    'background:url(a"b")',
+    'font-family:"A',
+    'font-family:"A\nB"; color:red',
+    '(color:red',
+    'color red',
+    'ms-foo:1',
+  ])('keeps a style without an exact object form on the raw path: %j (#46)', style => {
+    const source = `<span style='${style}'>*a*</span> x`
+    expect(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true }))).toMatch(/^<p><span><span style=/)
+    expect(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html).toMatch(/^<p><span><span style=/)
+  })
+
   it.each([
     ['before <b>[docs](/x)</b>', '<p>before <b><mark data-custom="a">docs</mark></b></p>'],
     ['before <b>**bold**</b>', '<p>before <b><mark data-custom="strong">bold</mark></b></p>'],
     ['<b>Note</b> keep **bold**', '<p><b>Note</b> keep <mark data-custom="strong">bold</mark></p>'],
     ['<span class="x" data-k="1">*a* [docs](/x)</span> z', '<p><span class="x" data-k="1"><em>a</em> <mark data-custom="a">docs</mark></span> z</p>'],
+    ['<span style="color:red">[docs](/x)</span> z', '<p><span style="color:red"><mark data-custom="a">docs</mark></span> z</p>'],
+    [
+      `<span class="x" style="color:red; font-family: 'A;B'; background: url(data:image/png;base64,AAAA)">**bold** [docs](/x)</span> z`,
+      `<p><span class="x" style="color:red;font-family:'A;B';background:url(data:image/png;base64,AAAA)"><mark data-custom="strong">bold</mark> <mark data-custom="a">docs</mark></span> z</p>`,
+    ],
     // Without exact attributes, the tags stay on their own spans as on main
     // rather than skip the component in a raw chunk.
-    ['<span style="color:red">[docs](/x)</span> z', '<p><span><span style="color:red"></span><mark data-custom="a">docs</mark><span></span></span> z</p>'],
+    ['<span style="color:red /* c */">[docs](/x)</span> z', '<p><span><span style="color:red /* c */"></span><mark data-custom="a">docs</mark><span></span></span> z</p>'],
     ['<b title="&copy;">**bold**</b> z', '<p><span><b title="&copy;"></span><mark data-custom="strong">bold</mark><span></b></span> z</p>'],
     ['<a href="/y">[docs](/x)</a>', '<p><span><a href="/y"></span><mark data-custom="a">docs</mark><span></a></span></p>'],
     ['<i>x[^1]</i> <i style="x">y[^1]</i>\n\n[^1]: n', '<p><i>x<sup><mark data-custom="a">1</mark></sup></i> <span><i style="x"></span>y<sup><mark data-custom="a">1</mark></sup><span></i></span></p>'],
@@ -250,8 +278,8 @@ describe('GitHub issue triage', () => {
     const octaneMark = (tag: string) => (props: { children?: OctaneNode }) => createOctaneElement('mark', { 'data-custom': tag }, props.children)
     const react = renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true, components: { a: reactMark('a'), strong: reactMark('strong') } }))
     const octane = renderOctane(OctaneMarkdown, { children: source, allowHtml: true, components: { a: octaneMark('a'), strong: octaneMark('strong') } }).html
-    expect(react).toContain(expected)
-    expect(octane).toContain(expected)
+    expect(normalizeStaticMarkup(react)).toContain(normalizeStaticMarkup(expected))
+    expect(normalizeStaticMarkup(octane)).toContain(normalizeStaticMarkup(expected))
   })
 
   it.each([

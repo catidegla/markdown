@@ -98,8 +98,14 @@ async function verifyStreamingReact() {
   // Paired inline tags must keep their content inside the element on the
   // client, after both hydration and a fresh client render, with the same
   // tag, attributes and text the browser gets from renderHtml (#46).
+  // Style is compared as the declarations the browser parsed, since React and
+  // Octane set it property by property.
   const describeElement = (element: Element | null) =>
-    element && [element.localName, ...Array.from(element.attributes, attribute => `${attribute.name}=${attribute.value}`), element.textContent].join('\n')
+    element && [
+      element.localName,
+      ...Array.from(element.attributes, attribute => `${attribute.name}=${attribute.name === 'style' ? (element as HTMLElement).style.cssText : attribute.value}`),
+      element.textContent,
+    ].join('\n')
   for (const [htmlSource, parent, markdown, raw] of [
     ['<b>Note</b> keep **bold**', 'p', 'p > strong', false],
     ['- <code>id</code> is *required*', 'li', 'li > em', false],
@@ -109,6 +115,7 @@ async function verifyStreamingReact() {
     ['<b title="&#65;">Note</b> keep **bold**', 'p', 'p > strong', true],
     ['<b title="&#x110000; &#0; &#xD800; &#x80; &#13; &#xZZ; &#65 &copy &notin; &AMP;">Note</b> keep **bold**', 'p', 'p > strong', true],
     ['<span style="font-family: &quot;A;B&quot;; color:red /* ; */; background: url(data:image/png;base64,AAAA)">Note</span> keep **bold**', 'p', 'p > strong', true],
+    [`<span style="color:red; font-family: 'A;B'; --Accent: blue; background: url(data:image/png;base64,AAAA); -webkit-text-stroke: 1px blue; FONT-WEIGHT: bold">Note</span> keep **bold**`, 'p', 'p > strong', false],
     ['<B data-flag hidden="hidden" class=x>Mixed</b> keep **bold**', 'p', 'p > strong', true],
   ] as const) {
     const reference = document.createElement('div')
@@ -148,6 +155,26 @@ async function verifyStreamingReact() {
   assert(container.querySelector('p > b > mark[data-custom="a"]')?.textContent === 'docs', 'Component inside a matched inline tag was not rendered')
   flushSync(() => componentRoot.unmount())
   checks += 1
+  // A styled leading tag keeps both its style and the component inside it,
+  // after hydration and after a fresh client render.
+  const styledSource = '<span style="color:red">[docs](/x)</span> z'
+  container.innerHTML = renderToString(<Markdown allowHtml components={components}>{styledSource}</Markdown>)
+  let styledReady!: () => void
+  const styledCommitted = new Promise<void>(resolve => { styledReady = resolve })
+  const styledRoot = hydrateRoot(container, <HydrationReady onReady={styledReady}><Markdown allowHtml components={components}>{styledSource}</Markdown></HydrationReady>, {
+    onRecoverableError: error => errors.push(error),
+  })
+  await styledCommitted
+  assert(errors.length === 0, 'Styled component hydration errors: ' + errors.map(String).join('; '))
+  const styledMark = () => container.querySelector<HTMLElement>('p > span > mark[data-custom="a"]')
+  assert(styledMark()?.textContent === 'docs' && styledMark()!.parentElement!.style.color === 'red', 'Hydrated styled tag lost its style or component')
+  flushSync(() => styledRoot.unmount())
+  const styledClient = createRoot(container)
+  flushSync(() => styledClient.render(<Markdown allowHtml components={components}>{styledSource}</Markdown>))
+  assert(styledMark()?.textContent === 'docs' && styledMark()!.parentElement!.style.color === 'red', 'Client styled tag lost its style or component')
+  assert(container.querySelector('p')!.textContent === 'docs z', 'Styled tag content moved: ' + container.innerHTML)
+  flushSync(() => styledClient.unmount())
+  checks += 2
   container.remove()
   return { checks: checks + 4 }
 }

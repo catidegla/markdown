@@ -131,10 +131,47 @@ export function pairInlineHtml(nodes: InlineNode[]): Map<number, number> {
 }
 
 // Phrasing tags and attributes that React and Octane set exactly as the
-// browser parses them from renderHtml. Anything else (style, event handlers,
-// boolean or camelCase attributes, links) keeps the raw HTML path.
+// browser parses them from renderHtml. Anything else (event handlers, boolean
+// or camelCase attributes, links) keeps the raw HTML path.
 const elementTag = /^(?:abbr|b|bdi|bdo|cite|code|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|u|var)$/
-const elementAttribute = /^(?:class|id|title|lang|dir|role|translate|cite|(?:data|aria)-[\w-]+)$/
+const elementAttribute = /^(?:class|id|title|lang|dir|role|translate|cite|style|(?:data|aria)-[\w-]+)$/
+
+// React and Octane take style as an object, so a style attribute is only exact
+// when its declarations split where the CSS parser splits them. Each value is
+// still parsed by the browser when it's set. Comments, escapes, !important,
+// unquoted url() with quotes, unclosed strings or blocks and repeated
+// properties have no exact object form and return undefined.
+function styleObject(css: string): Record<string, string> | undefined {
+  if (/\/\*|\\|!|url\(\s*[^\s'")][^)]*['"(]/i.test(css)) return
+  const style: Record<string, string> = {}
+  let open = ''
+  let quote = ''
+  let start = 0
+  let colon = -1
+  for (let index = 0; index <= css.length; index++) {
+    const char = css[index] ?? ';'
+    if (quote) {
+      if (char === quote) quote = ''
+      else if (char === '\n' || char === '\f') return
+    } else if (char === '"' || char === "'") quote = char
+    else if ('([{'.includes(char)) open += ')]}'['([{'.indexOf(char)]
+    else if (char === open.slice(-1)) open = open.slice(0, -1)
+    else if (char === ':' && !open && colon < 0) colon = index
+    else if (char === ';' && !open) {
+      if (css.slice(start, index).trim()) {
+        const name = css.slice(start, colon).trim()
+        const value = css.slice(colon + 1, index).trim()
+        if (colon < 0 || !value || !/^(?!ms-)(?:--|-?[a-z_])[\w-]*$/i.test(name)) return
+        const key = name.startsWith('--') ? name : name.toLowerCase().replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase())
+        if (key in style) return
+        style[key] = value
+      }
+      start = index + 1
+      colon = -1
+    }
+  }
+  return quote || open ? undefined : style
+}
 const htmlAttribute = /\s([\w:.-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
 // Only the basic named references are decoded. Any other one needs the full
 // entity table or the parser's numeric fixups to match, so it keeps the raw path.
@@ -148,14 +185,14 @@ export function inlineHtmlElement(
   nodes: InlineNode[],
   pairs: Map<number, number>,
   start: number,
-): [tag: string, props: Record<string, string>] | undefined {
+): [tag: string, props: Record<string, unknown>] | undefined {
   const end = pairs.get(start)!
   // An unclosed tag inside would wrap the rest of the pair in the browser.
   for (let index = start + 1; index < end; index++) if (pairs.get(index) === -1) return
   const match = htmlTag.exec((nodes[start] as { value: string }).value)!
   const tag = match[2]!.toLowerCase()
   if (!elementTag.test(tag) || /[\0\r]/.test(match[3]!)) return
-  const props: Record<string, string> = {}
+  const props: Record<string, unknown> = {}
   for (const [, name, ...values] of match[3]!.matchAll(htmlAttribute)) {
     const key = name!.toLowerCase()
     let exact = elementAttribute.test(key)
@@ -165,7 +202,10 @@ export function inlineHtmlElement(
     if (!exact) return
     // HTML keeps the first of repeated attributes.
     const prop = key === 'class' ? 'className' : key
-    if (!(prop in props)) props[prop] = value
+    if (prop in props) continue
+    const style = prop === 'style' && styleObject(value)
+    if (style === undefined) return
+    props[prop] = style || value
   }
   return [tag, props]
 }
