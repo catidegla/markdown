@@ -1,4 +1,4 @@
-import type { InlineNode, LinkReferenceDefinition } from './types.js'
+import type { ComponentNode, InlineComponentNode, InlineNode, LinkReferenceDefinition } from './types.js'
 
 const htmlEscapes: Record<string, string> = {
   '&': '&amp;',
@@ -178,15 +178,15 @@ const htmlAttribute = /\s([\w:.-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]
 const characterReference = /&(?:(amp|lt|gt|quot|apos);|[#\w])/g
 const namedReferences: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 
-// Returns the tag and props for the matched pair starting at `start` when an
+// Returns the tag and props for the tag at `start`, closed at `end`, when an
 // adapter can render it as a real element with its children going through the
 // normal path, so components still apply inside it.
 export function inlineHtmlElement(
   nodes: InlineNode[],
   pairs: Map<number, number>,
   start: number,
+  end: number,
 ): [tag: string, props: Record<string, unknown>] | undefined {
-  const end = pairs.get(start)!
   // An unclosed tag inside would wrap the rest of the pair in the browser.
   for (let index = start + 1; index < end; index++) if (pairs.get(index) === -1) return
   const match = htmlTag.exec((nodes[start] as { value: string }).value)!
@@ -221,15 +221,29 @@ const inlineTags: Partial<Record<InlineNode['type'], string>> = {
   break: 'br',
 }
 
+const rawBlock = /* @__PURE__ */ Symbol()
+
+// A paragraph whose first line starts with a tag used to be one raw HTML block,
+// so every tag kept its content and no component ran inside it. Adapters mark
+// its options so a tag they can't build exactly still keeps its content there.
+export function paragraphOptions<T extends object>(nodes: InlineNode[], options: T): T {
+  const first = nodes[0]
+  return first?.type === 'inlineHtml' && htmlTag.test(first.value) ? { ...options, [rawBlock]: true } : options
+}
+
+export const inRawBlock = (options: object): boolean => rawBlock in options
+
 // Renders a paired tag and the nodes up to its closing tag the way renderInline
 // in html.ts does, so adapters can hand the whole element to the browser as
-// one HTML chunk. Inline components have no HTML form here, and a node an
-// adapter would render through one of `components` must not be bypassed, so a
-// run holding either returns undefined.
-export function renderInlineHtml(nodes: InlineNode[], components: Partial<Record<string, unknown>> = {}): string | undefined {
+// one HTML chunk. A node an adapter would render through one of `components`
+// must not be bypassed, and inline components may render through them too, so
+// a run holding either returns undefined. In a paragraph that was raw HTML,
+// where no component ran before, `components` is false and every node is
+// written as renderHtml writes it.
+export function renderInlineHtml(nodes: InlineNode[], components: Partial<Record<string, unknown>> | false = {}): string | undefined {
   let html = ''
   for (const node of nodes) {
-    if (node.type === 'inlineComponent' || components[inlineTags[node.type]!] || (node.type === 'footnoteReference' && components.a)) return
+    if (components && (node.type === 'inlineComponent' || components[inlineTags[node.type]!] || (node.type === 'footnoteReference' && components.a))) return
     const children = 'children' in node ? renderInlineHtml(node.children, components) : ''
     if (children === undefined) return
     html +=
@@ -243,7 +257,24 @@ export function renderInlineHtml(nodes: InlineNode[], components: Partial<Record
       : node.type === 'link' ? `<a href="${escapeAttr(node.href)}"${node.title ? ` title="${escapeAttr(node.title)}"` : ''}>${children}</a>`
       : node.type === 'image' ? `<img src="${escapeAttr(node.src)}" alt="${escapeAttr(node.alt)}"${node.title ? ` title="${escapeAttr(node.title)}"` : ''}>`
       : node.type === 'break' ? '<br>'
+      : node.type === 'inlineComponent' ? componentHtml(node, children)
       : node.value
   }
   return html
+}
+
+// The tag and attributes every renderer gives a component node. One without a
+// tag name of its own carries its name and attributes as data attributes.
+export function componentElement(node: ComponentNode | InlineComponentNode): [tag: string, props: Record<string, string>] {
+  const props: Record<string, string> = { ...node.properties }
+  if (!node.tagName) {
+    props['data-component'] = node.name
+    if (!props['data-attributes']) props['data-attributes'] = JSON.stringify(node.attributes)
+  }
+  return [node.tagName ?? (node.type === 'inlineComponent' ? 'span' : 'md-comment-component'), props]
+}
+
+export function componentHtml(node: ComponentNode | InlineComponentNode, children: string): string {
+  const [tag, props] = componentElement(node)
+  return `<${tag}${Object.entries(props).map(([key, value]) => ` ${key}="${escapeAttr(value)}"`).join('')}>${children}</${tag}>`
 }

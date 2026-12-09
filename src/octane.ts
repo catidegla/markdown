@@ -1,7 +1,7 @@
 import { Fragment, createElement } from 'octane'
 import type { ComponentBody, ElementDescriptor, OctaneNode } from 'octane'
 import { parseMarkdown } from './parser.js'
-import { footnoteReferenceId, inlineHtmlElement, pairInlineHtml, renderInlineHtml } from './utils.js'
+import { componentElement, footnoteReferenceId, inRawBlock, inlineHtmlElement, pairInlineHtml, paragraphOptions, renderInlineHtml } from './utils.js'
 import type { BlockNode, ComponentNode, FootnoteItemNode, InlineComponentNode, InlineNode, MarkdownInput, RenderOptions, TableCellNode } from './types.js'
 
 type ComponentMap = Partial<Record<string, string | ComponentBody<any>>>
@@ -34,7 +34,7 @@ export function renderBlockOctane(node: BlockNode, options: MarkdownOctaneOption
         renderHeadingAnchorOctane(node.id, options),
       )
     case 'paragraph':
-      return h(options, 'p', { key }, renderInlines(node.children, options))
+      return h(options, 'p', { key }, renderInlines(node.children, paragraphOptions(node.children, options)))
     case 'code':
       return renderCodeBlockOctane(node, options, key)
     case 'list': {
@@ -141,16 +141,20 @@ function renderBlocks(nodes: BlockNode[], options: MarkdownOctaneOptions, key?: 
 
 function renderInlines(nodes: InlineNode[], options: MarkdownOctaneOptions): OctaneNode[] {
   const pairs = options.allowHtml ? pairInlineHtml(nodes) : undefined
+  const raw = inRawBlock(options)
   const children: OctaneNode[] = []
   for (let index = 0; index < nodes.length; index++) {
-    const end = pairs?.get(index) ?? -1
+    let end = pairs?.get(index) ?? -1
+    // In a paragraph that was raw HTML, an unclosed tag wraps the rest of it.
+    if (raw && end < 0 && pairs?.has(index)) end = nodes.length
     const key = `i:${index}`
     // A matched tag becomes a real element when its attributes can be set
     // exactly, so components apply to its children. Otherwise it goes out with
-    // its content as one raw chunk, written as renderHtml writes it, unless
-    // that would skip a component; then each tag keeps its own span.
-    const element = end > index ? inlineHtmlElement(nodes, pairs!, index) : undefined
-    const html = end > index && !element ? renderInlineHtml(nodes.slice(index, end + 1), options.components) : undefined
+    // its content as one raw chunk, written as renderHtml writes it. Outside a
+    // paragraph that was raw HTML, a chunk that would skip a component isn't
+    // used and each tag keeps its own span, as before.
+    const element = end > index ? inlineHtmlElement(nodes, pairs!, index, end) : undefined
+    const html = end > index && !element ? renderInlineHtml(nodes.slice(index, end + 1), !raw && options.components) : undefined
     if (element) children.push(createElement(element[0], { key, ...element[1] }, renderInlines(nodes.slice(index + 1, end), options)))
     else if (html !== undefined) children.push(h(options, 'span', { key, dangerouslySetInnerHTML: { __html: html } }))
     else {
@@ -228,7 +232,7 @@ function renderListItemChildrenOctane(
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!
     if (child.type === 'paragraph' && (!loose || index === 0)) {
-      for (const inline of renderInlines(child.children, options)) result.push(inline)
+      for (const inline of renderInlines(child.children, paragraphOptions(child.children, options))) result.push(inline)
       if (loose) result = [h(options, 'p', { key: `${key}:paragraph` }, result)]
     } else result.push(renderBlockOctane(child, options, `${key}:${index}`))
   }
@@ -266,7 +270,7 @@ function renderFootnoteItemOctane(item: FootnoteItemNode, options: MarkdownOctan
 
   const result = item.children.map((child, index) => {
     if (index === lastIndex && child.type === 'paragraph') {
-      return h(options, 'p', { key: index }, renderInlines(child.children, options), backrefs)
+      return h(options, 'p', { key: index }, renderInlines(child.children, paragraphOptions(child.children, options)), backrefs)
     }
     return renderBlockOctane(child, options, `${index}`)
   })
@@ -309,16 +313,7 @@ function h(
 }
 
 function renderComponentOctane(node: ComponentNode | InlineComponentNode, options: MarkdownOctaneOptions, key?: string): ElementDescriptor {
-  const tag = node.tagName ?? (node.type === 'inlineComponent' ? 'span' : 'md-comment-component')
-  const props: Record<string, string> = {
-    ...(node.properties ?? {}),
-  }
-
-  if (!node.tagName) {
-    props['data-component'] = node.name
-    if (!props['data-attributes']) props['data-attributes'] = JSON.stringify(node.attributes)
-  }
-
+  const [tag, props] = componentElement(node)
   return h(options, tag, { key, ...props }, node.type === 'inlineComponent'
     ? renderInlines(node.children, options)
     : renderBlocks(node.children, options, key))

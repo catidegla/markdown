@@ -175,6 +175,35 @@ async function verifyStreamingReact() {
   assert(container.querySelector('p')!.textContent === 'docs z', 'Styled tag content moved: ' + container.innerHTML)
   flushSync(() => styledClient.unmount())
   checks += 2
+  // In a paragraph that starts with a tag, a tag the adapters can't build
+  // exactly keeps its content inside it, as renderHtml writes it, and the
+  // same tag elsewhere still runs the component.
+  for (const rawSource of ['<span style="color:red /* c */">[docs](/x)</span> z', '<b title="&copy;">[docs](/x)</b> z', '<b title="&copy;">open [docs](/x)']) {
+    const reference = document.createElement('div')
+    reference.innerHTML = renderHtml(rawSource, { allowHtml: true })
+    const expected = reference.querySelector('p > *')!.outerHTML
+    const view = <Markdown allowHtml components={components}>{rawSource}</Markdown>
+    container.innerHTML = renderToString(view)
+    let rawReady!: () => void
+    const rawCommitted = new Promise<void>(resolve => { rawReady = resolve })
+    const rawRoot = hydrateRoot(container, <HydrationReady onReady={rawReady}>{view}</HydrationReady>, {
+      onRecoverableError: error => errors.push(error),
+    })
+    await rawCommitted
+    assert(errors.length === 0, 'Leading tag hydration errors: ' + errors.map(String).join('; '))
+    assert(container.querySelector('p > span > *')?.outerHTML === expected, 'Hydrated leading tag lost its content: ' + container.innerHTML)
+    flushSync(() => rawRoot.unmount())
+    const rawClient = createRoot(container)
+    flushSync(() => rawClient.render(view))
+    assert(container.querySelector('p > span > *')?.outerHTML === expected, 'Client leading tag lost its content: ' + container.innerHTML)
+    flushSync(() => rawClient.unmount())
+    checks += 2
+  }
+  const midClient = createRoot(container)
+  flushSync(() => midClient.render(<Markdown allowHtml components={components}>{'x <b title="&copy;">[docs](/x)</b>'}</Markdown>))
+  assert(container.querySelector('p > mark[data-custom="a"]')?.textContent === 'docs', 'Component after the start of a paragraph was skipped: ' + container.innerHTML)
+  flushSync(() => midClient.unmount())
+  checks += 1
   container.remove()
   return { checks: checks + 4 }
 }
