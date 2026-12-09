@@ -100,23 +100,25 @@ export function splitLines(value: string): string[] {
   return lines
 }
 
-const htmlTag = /^<(\/?)([A-Za-z][\w:-]*)[\s\S]*?(\/?)>$/
+const htmlTag = /^<(\/?)([A-Za-z][\w:-]*)([\s\S]*?)(\/?)>$/
 // Void tags never close, so they can't start a pair.
 const voidHtmlTag = /^(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/
 
 // Pairs each opening inline HTML tag with the closing tag that balances it and
-// returns the closing index for each paired opening index. Like HTML, a closing
-// tag also ends tags left open inside it, so unmatched and crossed tags stay
-// on the per-node fallback.
+// returns the closing index for each paired opening index, or -1 for an
+// opening tag left unclosed. Like HTML, a closing tag also ends tags left open
+// inside it, so unmatched and crossed tags stay on the per-node fallback.
 export function pairInlineHtml(nodes: InlineNode[]): Map<number, number> {
   const pairs = new Map<number, number>()
   const open: [tag: string, start: number][] = []
   nodes.forEach((node, index) => {
     const match = node.type === 'inlineHtml' ? htmlTag.exec(node.value) : null
-    if (!match || match[3]) return
+    if (!match || match[4]) return
     const tag = match[2]!.toLowerCase()
     if (!match[1]) {
-      if (!voidHtmlTag.test(tag) && open.length < 32) open.push([tag, index])
+      if (voidHtmlTag.test(tag)) return
+      pairs.set(index, -1)
+      if (open.length < 32) open.push([tag, index])
       return
     }
     let depth = open.length
@@ -128,15 +130,67 @@ export function pairInlineHtml(nodes: InlineNode[]): Map<number, number> {
   return pairs
 }
 
+// Phrasing tags and attributes that React and Octane set exactly as the
+// browser parses them from renderHtml. Anything else (style, event handlers,
+// boolean or camelCase attributes, links) keeps the raw HTML path.
+const elementTag = /^(?:abbr|b|bdi|bdo|cite|code|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strong|sub|sup|u|var)$/
+const elementAttribute = /^(?:class|id|title|lang|dir|role|translate|cite|(?:data|aria)-[\w-]+)$/
+const htmlAttribute = /\s([\w:.-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g
+// Only the basic named references are decoded. Any other one needs the full
+// entity table or the parser's numeric fixups to match, so it keeps the raw path.
+const characterReference = /&(?:(amp|lt|gt|quot|apos);|[#\w])/g
+const namedReferences: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+
+// Returns the tag and props for the matched pair starting at `start` when an
+// adapter can render it as a real element with its children going through the
+// normal path, so components still apply inside it.
+export function inlineHtmlElement(
+  nodes: InlineNode[],
+  pairs: Map<number, number>,
+  start: number,
+): [tag: string, props: Record<string, string>] | undefined {
+  const end = pairs.get(start)!
+  // An unclosed tag inside would wrap the rest of the pair in the browser.
+  for (let index = start + 1; index < end; index++) if (pairs.get(index) === -1) return
+  const match = htmlTag.exec((nodes[start] as { value: string }).value)!
+  const tag = match[2]!.toLowerCase()
+  if (!elementTag.test(tag) || /[\0\r]/.test(match[3]!)) return
+  const props: Record<string, string> = {}
+  for (const [, name, ...values] of match[3]!.matchAll(htmlAttribute)) {
+    const key = name!.toLowerCase()
+    let exact = elementAttribute.test(key)
+    const value = (values.find(value => value !== undefined) ?? '').replace(characterReference, (reference, named?: string) =>
+      named ? namedReferences[named]! : ((exact = false), reference),
+    )
+    if (!exact) return
+    // HTML keeps the first of repeated attributes.
+    const prop = key === 'class' ? 'className' : key
+    if (!(prop in props)) props[prop] = value
+  }
+  return [tag, props]
+}
+
+const inlineTags: Partial<Record<InlineNode['type'], string>> = {
+  inlineCode: 'code',
+  strong: 'strong',
+  emphasis: 'em',
+  strike: 'del',
+  footnoteReference: 'sup',
+  link: 'a',
+  image: 'img',
+  break: 'br',
+}
+
 // Renders a paired tag and the nodes up to its closing tag the way renderInline
 // in html.ts does, so adapters can hand the whole element to the browser as
-// one HTML chunk. Inline components have no HTML form here, so a run holding
-// one returns undefined.
-export function renderInlineHtml(nodes: InlineNode[]): string | undefined {
+// one HTML chunk. Inline components have no HTML form here, and a node an
+// adapter would render through one of `components` must not be bypassed, so a
+// run holding either returns undefined.
+export function renderInlineHtml(nodes: InlineNode[], components: Partial<Record<string, unknown>> = {}): string | undefined {
   let html = ''
   for (const node of nodes) {
-    if (node.type === 'inlineComponent') return
-    const children = 'children' in node ? renderInlineHtml(node.children) : ''
+    if (node.type === 'inlineComponent' || components[inlineTags[node.type]!] || (node.type === 'footnoteReference' && components.a)) return
+    const children = 'children' in node ? renderInlineHtml(node.children, components) : ''
     if (children === undefined) return
     html +=
       node.type === 'text' ? escapeHtml(node.value)

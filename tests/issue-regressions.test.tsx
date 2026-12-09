@@ -199,30 +199,62 @@ describe('GitHub issue triage', () => {
   })
 
   it.each([
-    ['<b>Note</b> keep **bold**', '<b>Note</b>'],
-    ['- <code>id</code> is *required*', '<code>id</code>'],
-    ['> <em>Quoted</em> with `code`', '<em>Quoted</em>'],
-    ['see <a href="/x?a=1&amp;b=2" class="ext">the *docs*</a>', '<a href="/x?a=1&amp;b=2" class="ext">the <em>docs</em></a>'],
-    ['<b>a <b>nested</b> b</b> after', '<b>a <b>nested</b> b</b>'],
-    ['<b title="&copy;">Note</b> keep **bold**', '<b title="&copy;">Note</b>'],
-    ['<b title="&#x110000; &#0; &#xD800; &#x80; &#xZZ; &copy &notin;">Note</b> x', '<b title="&#x110000; &#0; &#xD800; &#x80; &#xZZ; &copy &notin;">Note</b>'],
+    ['<b>Note</b> keep **bold**', '<b>Note</b>', false],
+    ['- <code>id</code> is *required*', '<code>id</code>', false],
+    ['> <em>Quoted</em> with `code`', '<em>Quoted</em>', false],
+    ['see <a href="/x?a=1&amp;b=2" class="ext">the *docs*</a>', '<a href="/x?a=1&amp;b=2" class="ext">the <em>docs</em></a>', true],
+    ['<b>a <b>nested</b> b</b> after', '<b>a <b>nested</b> b</b>', false],
+    ['<b title="&copy;">Note</b> keep **bold**', '<b title="&copy;">Note</b>', true],
+    ['<b title="&#65;">Note</b> keep **bold**', '<b title="&#65;">Note</b>', true],
+    ['<b title="&#x110000; &#0; &#xD800; &#x80; &#13; &#xZZ; &#65 &copy &notin; &AMP;">Note</b> x', '<b title="&#x110000; &#0; &#xD800; &#x80; &#13; &#xZZ; &#65 &copy &notin; &AMP;">Note</b>', true],
     [
       '<span style="font-family: &quot;A;B&quot;; color:red /* ; */; background: url(data:image/png;base64,AAAA)">*Note*</span> x',
       '<span style="font-family: &quot;A;B&quot;; color:red /* ; */; background: url(data:image/png;base64,AAAA)"><em>Note</em></span>',
+      true,
     ],
-    ['<B data-flag hidden="hidden" class=x onclick="go()">Mixed</b> *case*', '<B data-flag hidden="hidden" class=x onclick="go()">Mixed</b>'],
-    ['<kbd>[docs](/x "T") ![i](/i.png "I") `c` ~~s~~ a<br>b</kbd> x', '<kbd><a href="/x" title="T">docs</a> <img src="/i.png" alt="i" title="I"> <code>c</code> <del>s</del> a<br>b</kbd>'],
-    ['<b>x[^1]</b> y\n\n[^1]: note', '<b>x<sup><a id="user-content-fnref-1" data-footnote-ref="" aria-describedby="footnote-label" href="#user-content-fn-1">1</a></sup></b>'],
-    ['x <textarea>*a*</textarea>', '<textarea><em>a</em></textarea>'],
-    [`${'a<br>'.repeat(40)}<b>x</b>`, '<b>x</b>'],
-  ])('renders a matched inline tag with its content as one raw chunk, as renderHtml writes it: %j (#46)', (source, chunk) => {
+    ['<B data-flag hidden="hidden" class=x onclick="go()">Mixed</b> *case*', '<B data-flag hidden="hidden" class=x onclick="go()">Mixed</b>', true],
+    ['<kbd>[docs](/x "T") ![i](/i.png "I") `c` ~~s~~ a\\\nb</kbd> x', '<kbd><a href="/x" title="T">docs</a> <img src="/i.png" alt="i" title="I"> <code>c</code> <del>s</del> a<br>b</kbd>', false],
+    ['<b>x[^1]</b> y\n\n[^1]: note', '<b>x<sup><a id="user-content-fnref-1" data-footnote-ref="" aria-describedby="footnote-label" href="#user-content-fn-1">1</a></sup></b>', false],
+    ['x <textarea>*a*</textarea>', '<textarea><em>a</em></textarea>', true],
+    ['<b><i>crossed</b></i> x', '<b><i>crossed</b>', true],
+    [`${'a<br>'.repeat(40)}<b>x</b>`, '<b>x</b>', false],
+  ])('renders a matched inline tag with its content as renderHtml writes it: %j (#46)', (source, chunk, raw) => {
     expect(renderHtml(source, { allowHtml: true })).toContain(chunk)
-    expect(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true }))).toContain(`<span>${chunk}</span>`)
-    expect(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html).toContain(`<span>${chunk}</span>`)
+    // Tags React and Octane can set exactly become elements; the rest goes out
+    // as one raw chunk in a span.
+    const expected = normalizeStaticMarkup(raw ? `<span>${chunk}</span>` : chunk)
+    expect(normalizeStaticMarkup(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true })))).toContain(expected)
+    expect(normalizeStaticMarkup(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html)).toContain(expected)
+  })
+
+  it('sets the attributes of a matched tag only when they come out exactly as the browser parses them (#46)', () => {
+    const source = `<SPAN class="a b" id=x data-x="1&amp;2" title='&lt;&gt;&quot;&apos; & &=' Class=y lang=en dir=rtl role=note translate=no aria-label="A\nB">*t*</span> z`
+    const expected = '<p><span class="a b" id="x" data-x="1&amp;2" title="&lt;&gt;&quot;&#x27; &amp; &amp;=" lang="en" dir="rtl" role="note" translate="no" aria-label="A\nB"><em>t</em></span> z</p>'
+    expect(normalizeStaticMarkup(renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true })))).toBe(normalizeStaticMarkup(expected))
+    expect(normalizeStaticMarkup(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html)).toBe(normalizeStaticMarkup(expected))
   })
 
   it.each([
-    ['<b>Note</b> keep **bold**', '<p><span><b>Note</b></span> keep <strong>bold</strong></p>'],
+    ['before <b>[docs](/x)</b>', '<p>before <b><mark data-custom="a">docs</mark></b></p>'],
+    ['before <b>**bold**</b>', '<p>before <b><mark data-custom="strong">bold</mark></b></p>'],
+    ['<b>Note</b> keep **bold**', '<p><b>Note</b> keep <mark data-custom="strong">bold</mark></p>'],
+    ['<span class="x" data-k="1">*a* [docs](/x)</span> z', '<p><span class="x" data-k="1"><em>a</em> <mark data-custom="a">docs</mark></span> z</p>'],
+    // Without exact attributes, the tags stay on their own spans as on main
+    // rather than skip the component in a raw chunk.
+    ['<span style="color:red">[docs](/x)</span> z', '<p><span><span style="color:red"></span><mark data-custom="a">docs</mark><span></span></span> z</p>'],
+    ['<b title="&copy;">**bold**</b> z', '<p><span><b title="&copy;"></span><mark data-custom="strong">bold</mark><span></b></span> z</p>'],
+    ['<a href="/y">[docs](/x)</a>', '<p><span><a href="/y"></span><mark data-custom="a">docs</mark><span></a></span></p>'],
+    ['<i>x[^1]</i> <i style="x">y[^1]</i>\n\n[^1]: n', '<p><i>x<sup><mark data-custom="a">1</mark></sup></i> <span><i style="x"></span>y<sup><mark data-custom="a">1</mark></sup><span></i></span></p>'],
+  ])('keeps components inside a matched inline tag: %j (#46)', (source, expected) => {
+    const reactMark = (tag: string) => ({ children }: { children?: ReactNode }) => createReactElement('mark', { 'data-custom': tag }, children)
+    const octaneMark = (tag: string) => (props: { children?: OctaneNode }) => createOctaneElement('mark', { 'data-custom': tag }, props.children)
+    const react = renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true, components: { a: reactMark('a'), strong: reactMark('strong') } }))
+    const octane = renderOctane(OctaneMarkdown, { children: source, allowHtml: true, components: { a: octaneMark('a'), strong: octaneMark('strong') } }).html
+    expect(react).toContain(expected)
+    expect(octane).toContain(expected)
+  })
+
+  it.each([
     ['<b>open only *x*', '<p><span><b></span>open only <em>x</em></p>'],
     ['<b><i>crossed</b></i>', '<p><span><b><i>crossed</b></span><span></i></span></p>'],
     ['<i><b>crossed</i></b>', '<p><span><i><b>crossed</i></span><span></b></span></p>'],
@@ -231,12 +263,14 @@ describe('GitHub issue triage', () => {
     expect(renderOctane(OctaneMarkdown, { children: source, allowHtml: true }).html).toBe(expected)
   })
 
-  it('keeps a pair holding an inline component on the per-tag path (#46)', () => {
+  it.each([
+    ['<b>', '<p><b><mark>Ready</mark></b></p>'],
+    ['<b title="&copy;">', '<p><span><b title="&copy;"></span><mark>Ready</mark><span></b></span></p>'],
+  ])('renders an inline component inside a matched pair: %j (#46)', (open, expected) => {
     const badge: InlineComponentNode = { type: 'inlineComponent', name: 'badge', tagName: 'md-badge', attributes: {}, children: [{ type: 'text', value: 'Ready' }] }
     const document: MarkdownDocument = { type: 'root', children: [{ type: 'paragraph', children: [
-      { type: 'inlineHtml', value: '<b>' }, badge, { type: 'inlineHtml', value: '</b>' },
+      { type: 'inlineHtml', value: open }, badge, { type: 'inlineHtml', value: '</b>' },
     ] }] }
-    const expected = '<p><span><b></span><mark>Ready</mark><span></b></span></p>'
     const mark = ({ children }: { children: ReactNode }) => createReactElement('mark', null, children)
     expect(renderReact(createReactElement(ReactMarkdown, { children: document, allowHtml: true, components: { 'md-badge': mark } }))).toBe(expected)
     expect(renderOctane(OctaneMarkdown, { children: document, allowHtml: true, components: {

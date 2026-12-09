@@ -100,20 +100,22 @@ async function verifyStreamingReact() {
   // tag, attributes and text the browser gets from renderHtml (#46).
   const describeElement = (element: Element | null) =>
     element && [element.localName, ...Array.from(element.attributes, attribute => `${attribute.name}=${attribute.value}`), element.textContent].join('\n')
-  for (const [htmlSource, parent, markdown] of [
-    ['<b>Note</b> keep **bold**', 'p', 'p > strong'],
-    ['- <code>id</code> is *required*', 'li', 'li > em'],
-    ['> <em>Quoted</em> with `code`', 'blockquote p', 'blockquote p > code'],
-    ['<b title="&copy;">Note</b> keep **bold**', 'p', 'p > strong'],
-    ['<b title="&#x110000; &#0; &#xD800; &#x80; &#xZZ; &copy &notin;">Note</b> keep **bold**', 'p', 'p > strong'],
-    ['<span style="font-family: &quot;A;B&quot;; color:red /* ; */; background: url(data:image/png;base64,AAAA)">Note</span> keep **bold**', 'p', 'p > strong'],
-    ['<B data-flag hidden="hidden" class=x>Mixed</b> keep **bold**', 'p', 'p > strong'],
+  for (const [htmlSource, parent, markdown, raw] of [
+    ['<b>Note</b> keep **bold**', 'p', 'p > strong', false],
+    ['- <code>id</code> is *required*', 'li', 'li > em', false],
+    ['> <em>Quoted</em> with `code`', 'blockquote p', 'blockquote p > code', false],
+    [`<SPAN class="a b" id=x data-x="1&amp;2" title='&lt;&gt;&quot;&apos; & &=' Class=y lang=en dir=rtl role=note translate=no aria-label="A\nB">Note</span> keep **bold**`, 'p', 'p > strong', false],
+    ['<b title="&copy;">Note</b> keep **bold**', 'p', 'p > strong', true],
+    ['<b title="&#65;">Note</b> keep **bold**', 'p', 'p > strong', true],
+    ['<b title="&#x110000; &#0; &#xD800; &#x80; &#13; &#xZZ; &#65 &copy &notin; &AMP;">Note</b> keep **bold**', 'p', 'p > strong', true],
+    ['<span style="font-family: &quot;A;B&quot;; color:red /* ; */; background: url(data:image/png;base64,AAAA)">Note</span> keep **bold**', 'p', 'p > strong', true],
+    ['<B data-flag hidden="hidden" class=x>Mixed</b> keep **bold**', 'p', 'p > strong', true],
   ] as const) {
     const reference = document.createElement('div')
     reference.innerHTML = renderHtml(htmlSource, { allowHtml: true })
-    // The adapters wrap the raw chunk in a span where renderHtml writes it inline.
+    // Tags the adapters can't set exactly go out raw in a wrapping span.
     const expected = describeElement(reference.querySelector(`${parent} > *`))
-    const tag = `${parent} > span > *`
+    const tag = raw ? `${parent} > span > *` : `${parent} > *`
     container.innerHTML = renderToString(<Markdown allowHtml>{htmlSource}</Markdown>)
     let htmlReady!: () => void
     const htmlCommitted = new Promise<void>(resolve => { htmlReady = resolve })
@@ -131,6 +133,21 @@ async function verifyStreamingReact() {
     flushSync(() => clientRoot.unmount())
     checks += 2
   }
+  // Components still render inside a matched tag, on the server and after
+  // hydration (#46).
+  const components = { a: ({ children }: { children?: ReactNode }) => <mark data-custom="a">{children}</mark> }
+  const componentSource = 'before <b>[docs](/x)</b>'
+  container.innerHTML = renderToString(<Markdown allowHtml components={components}>{componentSource}</Markdown>)
+  let componentReady!: () => void
+  const componentCommitted = new Promise<void>(resolve => { componentReady = resolve })
+  const componentRoot = hydrateRoot(container, <HydrationReady onReady={componentReady}><Markdown allowHtml components={components}>{componentSource}</Markdown></HydrationReady>, {
+    onRecoverableError: error => errors.push(error),
+  })
+  await componentCommitted
+  assert(errors.length === 0, 'Component hydration errors: ' + errors.map(String).join('; '))
+  assert(container.querySelector('p > b > mark[data-custom="a"]')?.textContent === 'docs', 'Component inside a matched inline tag was not rendered')
+  flushSync(() => componentRoot.unmount())
+  checks += 1
   container.remove()
   return { checks: checks + 4 }
 }

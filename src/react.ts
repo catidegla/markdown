@@ -1,7 +1,7 @@
 import { Fragment, createElement } from 'react'
 import type { ComponentPropsWithoutRef, ComponentType, JSX, ReactElement, ReactNode } from 'react'
 import { parseMarkdown } from './parser.js'
-import { footnoteReferenceId, pairInlineHtml, renderInlineHtml } from './utils.js'
+import { footnoteReferenceId, inlineHtmlElement, pairInlineHtml, renderInlineHtml } from './utils.js'
 import type { BlockNode, ComponentNode, FootnoteItemNode, InlineComponentNode, InlineNode, MarkdownInput, RenderOptions, TableCellNode } from './types.js'
 
 type IntrinsicElementName = keyof JSX.IntrinsicElements
@@ -151,16 +151,21 @@ function renderInlines(nodes: InlineNode[], options: MarkdownReactOptions): Reac
   const pairs = options.allowHtml ? pairInlineHtml(nodes) : undefined
   const children: ReactNode[] = []
   for (let index = 0; index < nodes.length; index++) {
-    const end = pairs?.get(index)
-    // A matched tag goes out as one raw chunk with its content, as renderHtml
-    // writes it, so the browser parses its attributes and keeps the text inside.
-    const html = end === undefined ? undefined : renderInlineHtml(nodes.slice(index, end + 1))
-    if (html === undefined) {
-      children.push(renderInlineReact(nodes[index]!, options, `i:${index}`))
-    } else {
-      children.push(h(options, 'span', { key: `i:${index}`, dangerouslySetInnerHTML: { __html: html } }))
-      index = end!
+    const end = pairs?.get(index) ?? -1
+    const key = `i:${index}`
+    // A matched tag becomes a real element when its attributes can be set
+    // exactly, so components apply to its children. Otherwise it goes out with
+    // its content as one raw chunk, written as renderHtml writes it, unless
+    // that would skip a component; then each tag keeps its own span.
+    const element = end > index ? inlineHtmlElement(nodes, pairs!, index) : undefined
+    const html = end > index && !element ? renderInlineHtml(nodes.slice(index, end + 1), options.components) : undefined
+    if (element) children.push(createElement(element[0], { key, ...element[1] }, renderInlines(nodes.slice(index + 1, end), options)))
+    else if (html !== undefined) children.push(h(options, 'span', { key, dangerouslySetInnerHTML: { __html: html } }))
+    else {
+      children.push(renderInlineReact(nodes[index]!, options, key))
+      continue
     }
+    index = end
   }
   return children
 }
