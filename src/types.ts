@@ -31,6 +31,8 @@ export interface HeadingNode {
 export interface ParagraphNode {
   type: 'paragraph'
   children: InlineNode[]
+  /** Set by the parser when the paragraph starts with an HTML tag. React and Octane then keep the content of each tag they can't build exactly, as they did when that line was an HTML block. */
+  htmlStart?: boolean
 }
 
 export interface CodeBlockNode {

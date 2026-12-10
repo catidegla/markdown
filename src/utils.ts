@@ -1,4 +1,4 @@
-import type { ComponentNode, InlineComponentNode, InlineNode, LinkReferenceDefinition } from './types.js'
+import type { ComponentNode, InlineComponentNode, InlineNode, LinkReferenceDefinition, ParagraphNode } from './types.js'
 
 const htmlEscapes: Record<string, string> = {
   '&': '&amp;',
@@ -223,13 +223,11 @@ const inlineTags: Partial<Record<InlineNode['type'], string>> = {
 
 const rawBlock = /* @__PURE__ */ Symbol()
 
-// A paragraph whose first line starts with a tag used to be one raw HTML block,
-// so every tag kept its content and no component ran inside it. Adapters mark
-// its options so a tag they can't build exactly still keeps its content there.
-export function paragraphOptions<T extends object>(nodes: InlineNode[], options: T): T {
-  const first = nodes[0]
-  return first?.type === 'inlineHtml' && htmlTag.test(first.value) ? { ...options, [rawBlock]: true } : options
-}
+// A paragraph the parser marks with htmlStart used to be one raw HTML block, so
+// every tag kept its content and no component ran inside it. Adapters mark its
+// options so a tag they can't build exactly still keeps its content there.
+export const paragraphOptions = <T extends object>(node: ParagraphNode, options: T): T =>
+  node.htmlStart ? { ...options, [rawBlock]: true } : options
 
 export const inRawBlock = (options: object): boolean => rawBlock in options
 

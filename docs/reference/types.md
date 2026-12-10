@@ -32,7 +32,7 @@ Contains `depth` from 1 through 6, optional `id` and `framework`, and inline `ch
 
 ### `ParagraphNode`
 
-Contains inline `children`.
+Contains inline `children` and an optional `htmlStart`. The parser sets `htmlStart: true` when the paragraph's first line starts with an HTML tag, a line that used to open a raw HTML block. React and Octane then render each tag in it they can't build exactly as one raw chunk with its content, even when a component would run inside, as they did for that block. Without it, each such tag keeps its own span and components run inside.
 
 ### `CodeBlockNode`
 

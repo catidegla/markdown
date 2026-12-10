@@ -20,7 +20,7 @@ function renderAll(source: string | MarkdownDocument, options: RenderOptions = {
   return html
 }
 
-function expectMarked(source: string, expected: string) {
+function expectMarked(source: string | MarkdownDocument, expected: string) {
   const reactMark = (tag: string) => ({ children }: { children?: ReactNode }) => createReactElement('mark', { 'data-custom': tag }, children)
   const octaneMark = (tag: string) => (props: { children?: OctaneNode }) => createOctaneElement('mark', { 'data-custom': tag }, props.children)
   const react = renderReact(createReactElement(ReactMarkdown, { children: source, allowHtml: true, components: { a: reactMark('a'), strong: reactMark('strong') } }))
@@ -312,6 +312,37 @@ describe('GitHub issue triage', () => {
     expectMarked(source, expected)
   })
 
+  // The parser sets htmlStart from the source line, and only that keeps the tags of a
+  // paragraph raw. A document built by hand or by an extension keeps the per-tag spans.
+  it('marks a paragraph that starts with a tag when it is parsed, and keeps the mark through JSON (#46)', () => {
+    const source = '<b title="&copy;">[docs](/x)</b> z'
+    const document = parseMarkdown(source, { allowHtml: true })
+    expect(document.children[0]).toMatchObject({ type: 'paragraph', htmlStart: true })
+    expect(parseMarkdown(`x ${source}`, { allowHtml: true }).children[0]).not.toHaveProperty('htmlStart')
+    expect(parseMarkdown(source).children[0]).not.toHaveProperty('htmlStart')
+    expectMarked(JSON.parse(JSON.stringify(document)), '<p><span><b title="&copy;"><a href="/x">docs</a></b></span> z</p>')
+  })
+
+  it('keeps components in a document paragraph that starts with a tag without htmlStart (#46)', () => {
+    const document: MarkdownDocument = { type: 'root', children: [{ type: 'paragraph', children: [
+      { type: 'inlineHtml', value: '<b title="&copy;">' },
+      { type: 'link', href: '/x', children: [{ type: 'text', value: 'docs' }] },
+      { type: 'inlineHtml', value: '</b>' },
+    ] }] }
+    expectMarked(document, '<p><span><b title="&copy;"></span><mark data-custom="a">docs</mark><span></b></span></p>')
+  })
+
+  it('keeps components when an extension puts a tag at the start of a paragraph (#46)', () => {
+    const extension: MarkdownExtension = {
+      name: 'bold-links',
+      transformInline: nodes => nodes.flatMap((node): InlineNode[] =>
+        node.type === 'link' ? [{ type: 'inlineHtml', value: '<b title="&copy;">' }, node, { type: 'inlineHtml', value: '</b>' }] : [node]),
+    }
+    const document = parseMarkdown('[docs](/x) z', { allowHtml: true, extensions: [extension] })
+    expect(document.children[0]).not.toHaveProperty('htmlStart')
+    expectMarked(document, '<p><span><b title="&copy;"></span><mark data-custom="a">docs</mark><span></b></span> z</p>')
+  })
+
   it.each([
     ['x <b>open only *x*', '<p>x <span><b></span>open only <em>x</em></p>'],
     ['<b><i>crossed</b></i>', '<p><span><b><i>crossed</b></span><span></i></span></p>'],
@@ -327,7 +358,8 @@ describe('GitHub issue triage', () => {
     ['x ', '<b title="&copy;">', '<p>x <span><b title="&copy;"></span><mark>Ready</mark><span></b></span></p>'],
   ])('renders an inline component inside a matched pair: %j %j (#46)', (text, open, expected) => {
     const badge: InlineComponentNode = { type: 'inlineComponent', name: 'badge', tagName: 'md-badge', attributes: {}, children: [{ type: 'text', value: 'Ready' }] }
-    const document: MarkdownDocument = { type: 'root', children: [{ type: 'paragraph', children: [
+    // htmlStart as the parser sets it for a line that starts with the tag
+    const document: MarkdownDocument = { type: 'root', children: [{ type: 'paragraph', htmlStart: !text, children: [
       ...(text ? [{ type: 'text' as const, value: text }] : []), { type: 'inlineHtml', value: open }, badge, { type: 'inlineHtml', value: '</b>' },
     ] }] }
     const mark = ({ children }: { children: ReactNode }) => createReactElement('mark', null, children)
@@ -341,7 +373,7 @@ describe('GitHub issue triage', () => {
     const badge: InlineComponentNode = {
       type: 'inlineComponent', name: 'badge', attributes: { tone: 'a"b' }, properties: { class: 'x' }, children: [{ type: 'text', value: '<Ready>' }],
     }
-    const document: MarkdownDocument = { type: 'root', children: [{ type: 'paragraph', children: [
+    const document: MarkdownDocument = { type: 'root', children: [{ type: 'paragraph', htmlStart: true, children: [
       { type: 'inlineHtml', value: '<b title="&copy;">' }, badge, { type: 'inlineHtml', value: '</b>' },
     ] }] }
     const chunk = '<b title="&copy;"><span class="x" data-component="badge" data-attributes="{&quot;tone&quot;:&quot;a\\&quot;b&quot;}">&lt;Ready&gt;</span></b>'

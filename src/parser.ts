@@ -8,6 +8,7 @@ import type {
   ListItemNode,
   ListNode,
   MarkdownDocument,
+  ParagraphNode,
   ParseOptions,
   TableCellNode,
   TableNode,
@@ -22,9 +23,10 @@ interface BlockParseBudget {
 
 const maxBlockDepth = 64
 const fenceStart = /^( {0,3})(`{3,}|~{3,})(.*)$/
-// CommonMark HTML block start conditions 1 and 6: these tags open a block whatever follows them.
-const htmlBlockTag =
-  /^ {0,3}<(?:(?:pre|script|style|textarea)(?:[\s>]|$)|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))/i
+// An HTML block starts with a comment (group 1) or a tag. CommonMark start conditions 1 and 6
+// (group 2): these tags open a block whatever follows them.
+const htmlBlockStart =
+  /^ {0,3}<(?:(!--)|((?:pre|script|style|textarea)(?:[\s>]|$)|\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$))|\/?[A-Za-z])/i
 
 export function parseMarkdown(markdown: string, options: ParseOptions = {}): MarkdownDocument {
   let lines = normalizeInput(markdown).split('\n')
@@ -308,10 +310,11 @@ function createBlockParser(
 
   function parseHtmlBlock(): BlockNode | undefined {
     if (!options.allowHtml) return
-    const line = current()
-    const startTag = /^ {0,3}<(?:[A-Za-z]|(!--)|\/[A-Za-z])/.exec(line)
+    const startTag = htmlBlockStart.exec(current())
+    if (!startTag) return
     // Any other tag opens a block only when it is complete and alone on its line (condition 7).
-    if (!startTag || (!startTag[1] && !htmlBlockTag.test(line) && !isInlineHtml(line.trim()))) return
+    // It always did before, so the paragraph it starts instead is marked for the adapters.
+    if (!startTag[1] && !startTag[2] && !isInlineHtml(current().trim())) return { htmlStart: true, ...parseParagraph() }
 
     const start = cursor
     if (startTag[1]) {
@@ -323,7 +326,7 @@ function createBlockParser(
     return { type: 'html', value: inputLines.slice(start, cursor).join('\n') }
   }
 
-  function parseParagraph(): BlockNode {
+  function parseParagraph(): ParagraphNode {
     const lines: string[] = []
 
     while (cursor < inputLines.length) {

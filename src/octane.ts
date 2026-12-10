@@ -34,7 +34,7 @@ export function renderBlockOctane(node: BlockNode, options: MarkdownOctaneOption
         renderHeadingAnchorOctane(node.id, options),
       )
     case 'paragraph':
-      return h(options, 'p', { key }, renderInlines(node.children, paragraphOptions(node.children, options)))
+      return h(options, 'p', { key }, renderInlines(node.children, paragraphOptions(node, options)))
     case 'code':
       return renderCodeBlockOctane(node, options, key)
     case 'list': {
@@ -232,7 +232,7 @@ function renderListItemChildrenOctane(
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!
     if (child.type === 'paragraph' && (!loose || index === 0)) {
-      for (const inline of renderInlines(child.children, paragraphOptions(child.children, options))) result.push(inline)
+      for (const inline of renderInlines(child.children, paragraphOptions(child, options))) result.push(inline)
       if (loose) result = [h(options, 'p', { key: `${key}:paragraph` }, result)]
     } else result.push(renderBlockOctane(child, options, `${key}:${index}`))
   }
@@ -270,7 +270,7 @@ function renderFootnoteItemOctane(item: FootnoteItemNode, options: MarkdownOctan
 
   const result = item.children.map((child, index) => {
     if (index === lastIndex && child.type === 'paragraph') {
-      return h(options, 'p', { key: index }, renderInlines(child.children, paragraphOptions(child.children, options)), backrefs)
+      return h(options, 'p', { key: index }, renderInlines(child.children, paragraphOptions(child, options)), backrefs)
     }
     return renderBlockOctane(child, options, `${index}`)
   })
